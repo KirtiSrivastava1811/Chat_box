@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "866283306751",
+    "project_id": "chat-box-4bd04",
+    "storage_bucket": "chat-box-4bd04.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:866283306751:android:cfe6cf7ad7c81fbc9c56ca",
+        "android_client_info": {
+          "package_name": "com.example.myapplicationto"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAb34-BodZYChc42ThSIt7TgJUphuqE35M"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
