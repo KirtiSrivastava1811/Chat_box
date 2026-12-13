@@ -1,8 +1,13 @@
 package com.example.myapplicationto
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.os.Bundle
+import android.provider.ContactsContract
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.enableEdgeToEdge
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.compose.foundation.Canvas
@@ -31,6 +36,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.Phone
+import androidx.compose.material.icons.filled.VideoCall
 import androidx.compose.material.icons.filled.Update
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.MoreVert
@@ -38,7 +44,16 @@ import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.core.tween
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -53,6 +68,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -65,6 +81,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -511,6 +531,7 @@ fun HomeScreen(modifier: Modifier = Modifier) {
     var isSearchOpen by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var menuExpanded by remember { mutableStateOf(false) }
+    var showAiPanel by remember { mutableStateOf(false) }
     var openChat by remember { mutableStateOf<ChatPreview?>(null) }
 
     if (openChat != null) {
@@ -521,10 +542,11 @@ fun HomeScreen(modifier: Modifier = Modifier) {
         return
     }
 
-    val tabs = listOf("Chats", "Updates", "Calls", "Games")
+    val tabs = listOf("Chats", "Updates", "Connect", "Calls", "Games")
     val tabIcons = listOf(
         Icons.AutoMirrored.Filled.Chat,
         Icons.Default.Update,
+        Icons.Default.PersonAdd,
         Icons.Default.Phone,
         Icons.Default.SportsEsports
     )
@@ -545,8 +567,8 @@ fun HomeScreen(modifier: Modifier = Modifier) {
                         )
                     } else {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            ChatAppLogo(Modifier.size(42.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
+                            ChatAppLogo(Modifier.size(34.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = "Chat box",
                                 fontWeight = FontWeight.Bold
@@ -601,18 +623,74 @@ fun HomeScreen(modifier: Modifier = Modifier) {
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                    titleContentColor = MaterialTheme.colorScheme.onBackground,
-                    navigationIconContentColor = MaterialTheme.colorScheme.onBackground,
-                    actionIconContentColor = MaterialTheme.colorScheme.onBackground
+                    containerColor = Color.White,
+                    titleContentColor = MaterialTheme.colorScheme.onSurface,
+                    navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
+                    actionIconContentColor = MaterialTheme.colorScheme.onSurface
                 )
             )
         },
         bottomBar = {
-            NavigationBar(
-                containerColor = MaterialTheme.colorScheme.surface,
-                tonalElevation = 8.dp
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color.White)
             ) {
+                if (showAiPanel) {
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.primaryContainer
+                        )
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Text(
+                                text = "AI Assistant",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "Choose an action to get started.",
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(onClick = { }) {
+                                    Text("Summarize")
+                                }
+                                Button(onClick = { }) {
+                                    Text("Suggest reply")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    Button(onClick = { showAiPanel = !showAiPanel }) {
+                        Icon(
+                            imageVector = Icons.Default.AutoAwesome,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("AI Assistant")
+                    }
+                }
+
+                NavigationBar(
+                    containerColor = Color.White,
+                    tonalElevation = 8.dp
+                ) {
                 tabs.forEachIndexed { index, title ->
                     NavigationBarItem(
                         selected = selectedTab == index,
@@ -626,12 +704,22 @@ fun HomeScreen(modifier: Modifier = Modifier) {
                         label = { Text(title) }
                     )
                 }
+                }
             }
         }
     ) { innerPadding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            ChatBlueDark,
+                            Color(0xFF124B8D),
+                            ChatBlueDark
+                        )
+                    )
+                )
                 .padding(innerPadding)
         ) {
             when (selectedTab) {
@@ -653,8 +741,207 @@ fun HomeScreen(modifier: Modifier = Modifier) {
                     )
                 }
                 1 -> UpdatesScreen()
-                2 -> CallsScreen()
-                3 -> GamesScreen()
+                2 -> ContactsScreen()
+                3 -> CallsScreen()
+                4 -> GamesScreen()
+            }
+        }
+    }
+}
+
+@Composable
+private fun ContactsScreen() {
+    val context = LocalContext.current
+    var hasContactsPermission by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.READ_CONTACTS
+            ) == PackageManager.PERMISSION_GRANTED
+        )
+    }
+    val sampleContacts = listOf(
+        ContactPreview("Aarav Sharma", "+91 98765 43210", "Demo contact"),
+        ContactPreview("Priya Verma", "+91 91234 56789", "Demo contact"),
+        ContactPreview("Study Group", "5 participants", "Demo contact")
+    )
+    var contacts by remember { mutableStateOf(sampleContacts) }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasContactsPermission = granted
+    }
+
+    LaunchedEffect(hasContactsPermission) {
+        if (hasContactsPermission) {
+            contacts = withContext(Dispatchers.IO) {
+                val loadedContacts = mutableListOf<ContactPreview>()
+                val projection = arrayOf(
+                    ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                    ContactsContract.CommonDataKinds.Phone.NUMBER
+                )
+                val cursor = context.contentResolver.query(
+                    ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                    projection,
+                    null,
+                    null,
+                    ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME + " ASC"
+                )
+
+                cursor?.use {
+                    val nameIndex = it.getColumnIndex(
+                        ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME
+                    )
+                    val numberIndex = it.getColumnIndex(
+                        ContactsContract.CommonDataKinds.Phone.NUMBER
+                    )
+                    while (it.moveToNext()) {
+                        val name = it.getString(nameIndex).orEmpty()
+                        val number = it.getString(numberIndex).orEmpty()
+                        if (name.isNotBlank() && number.isNotBlank()) {
+                            loadedContacts.add(
+                                ContactPreview(name, number, "Phone contact")
+                            )
+                        }
+                    }
+                }
+
+                (sampleContacts + loadedContacts)
+                    .distinctBy { it.name + it.phone }
+            }
+        }
+    }
+
+    if (!hasContactsPermission && contacts.isEmpty()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = Icons.Default.PersonAdd,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(56.dp)
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+            Text(
+                text = "Connect your phone contacts",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = "Allow access to show the contacts saved on your phone.",
+                textAlign = TextAlign.Center,
+                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.75f)
+            )
+            Spacer(modifier = Modifier.height(20.dp))
+            Button(onClick = {
+                permissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+            }) {
+                Text("Allow contacts")
+            }
+        }
+    } else if (contacts.isEmpty()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "No phone contacts found.",
+                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.75f)
+            )
+        }
+    } else {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            if (!hasContactsPermission) {
+                item {
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            Text(
+                                text = "Sample contacts",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "Allow permission to add contacts from your phone.",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Button(onClick = {
+                                permissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+                            }) {
+                                Text("Allow phone contacts")
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                Text(
+                    text = "Connected contacts",
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+            }
+
+            items(contacts) { contact ->
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(54.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(MaterialTheme.colorScheme.primaryContainer),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = contact.name.take(1).uppercase(),
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.width(14.dp))
+
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = contact.name,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = contact.phone,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = contact.status,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -724,13 +1011,16 @@ private fun ChatList(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 private fun ChatScreen(
     chat: ChatPreview,
     onBack: () -> Unit
 ) {
     var messageText by remember { mutableStateOf("") }
+    var chatMenuExpanded by remember { mutableStateOf(false) }
+    var messageMenuIndex by remember { mutableStateOf<String?>(null) }
+    var deletedMessageIds by remember { mutableStateOf(setOf<String>()) }
     val messages = remember {
         mutableStateOf(
             listOf(
@@ -769,7 +1059,7 @@ private fun ChatScreen(
                             Text(
                                 text = "online",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.75f)
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
@@ -782,39 +1072,84 @@ private fun ChatScreen(
                         )
                     }
                 },
+                actions = {
+                    IconButton(onClick = { }) {
+                        Icon(
+                            imageVector = Icons.Default.Phone,
+                            contentDescription = "Voice call"
+                        )
+                    }
+                    IconButton(onClick = { }) {
+                        Icon(
+                            imageVector = Icons.Default.VideoCall,
+                            contentDescription = "Video call"
+                        )
+                    }
+                    Box {
+                        IconButton(onClick = { chatMenuExpanded = true }) {
+                            Icon(
+                                imageVector = Icons.Default.MoreVert,
+                                contentDescription = "Chat options"
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = chatMenuExpanded,
+                            onDismissRequest = { chatMenuExpanded = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Contact info") },
+                                onClick = { chatMenuExpanded = false }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Search messages") },
+                                onClick = { chatMenuExpanded = false }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Mute notifications") },
+                                onClick = { chatMenuExpanded = false }
+                            )
+                        }
+                    }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                    titleContentColor = MaterialTheme.colorScheme.onBackground,
-                    navigationIconContentColor = MaterialTheme.colorScheme.onBackground
+                    containerColor = Color.White,
+                    titleContentColor = MaterialTheme.colorScheme.onSurface,
+                    navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
+                    actionIconContentColor = MaterialTheme.colorScheme.onSurface
                 )
             )
         },
         bottomBar = {
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.background)
-                    .padding(12.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .background(Color.White)
             ) {
-                OutlinedTextField(
-                    value = messageText,
-                    onValueChange = { messageText = it },
-                    placeholder = { Text("Type a message") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Button(
-                    onClick = {
-                        if (messageText.isNotBlank()) {
-                            messages.value = messages.value + MessagePreview(messageText, true)
-                            messageText = ""
-                        }
-                    },
-                    enabled = messageText.isNotBlank()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Send")
+                    OutlinedTextField(
+                        value = messageText,
+                        onValueChange = { messageText = it },
+                        placeholder = { Text("Type a message") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Button(
+                        onClick = {
+                            if (messageText.isNotBlank()) {
+                                messages.value = messages.value + MessagePreview(messageText, true)
+                                messageText = ""
+                            }
+                        },
+                        enabled = messageText.isNotBlank()
+                    ) {
+                        Text("Send")
+                    }
                 }
             }
         }
@@ -822,46 +1157,76 @@ private fun ChatScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
                 .padding(innerPadding),
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            items(messages.value) { message ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = if (message.fromMe) {
-                        Arrangement.End
-                    } else {
-                        Arrangement.Start
-                    }
+            items(messages.value, key = { it.id }) { message ->
+                AnimatedVisibility(
+                    visible = message.id !in deletedMessageIds,
+                    exit = fadeOut(tween(450)) +
+                        shrinkVertically(tween(450)) +
+                        scaleOut(tween(450))
                 ) {
-                    Card(
-                        colors = CardDefaults.cardColors(
-                            containerColor = if (message.fromMe) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.surface
-                            }
-                        ),
-                        shape = RoundedCornerShape(
-                            topStart = 18.dp,
-                            topEnd = 18.dp,
-                            bottomStart = if (message.fromMe) 18.dp else 4.dp,
-                            bottomEnd = if (message.fromMe) 4.dp else 18.dp
-                        )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = if (message.fromMe) {
+                            Arrangement.End
+                        } else {
+                            Arrangement.Start
+                        }
                     ) {
-                        Text(
-                            text = message.text,
-                            modifier = Modifier.padding(
-                                horizontal = 16.dp,
-                                vertical = 12.dp
-                            ),
-                            color = if (message.fromMe) {
-                                MaterialTheme.colorScheme.onPrimary
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
+                        Box {
+                            Card(
+                                modifier = Modifier.combinedClickable(
+                                    onClick = { },
+                                    onLongClick = {
+                                        messageMenuIndex = message.id
+                                    }
+                                ),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = if (message.fromMe) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.surface
+                                    }
+                                ),
+                                shape = RoundedCornerShape(
+                                    topStart = 18.dp,
+                                    topEnd = 18.dp,
+                                    bottomStart = if (message.fromMe) 18.dp else 4.dp,
+                                    bottomEnd = if (message.fromMe) 4.dp else 18.dp
+                                )
+                            ) {
+                                Text(
+                                    text = message.text,
+                                    modifier = Modifier.padding(
+                                        horizontal = 16.dp,
+                                        vertical = 12.dp
+                                    ),
+                                    color = if (message.fromMe) {
+                                        MaterialTheme.colorScheme.onPrimary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    }
+                                )
                             }
-                        )
+
+                            DropdownMenu(
+                                expanded = messageMenuIndex == message.id,
+                                onDismissRequest = { messageMenuIndex = null }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Delete message") },
+                                    onClick = {
+                                        deletedMessageIds =
+                                            deletedMessageIds + message.id
+                                        messageMenuIndex = null
+                                    }
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -871,54 +1236,274 @@ private fun ChatScreen(
 
 @Composable
 private fun GamesScreen() {
+    var selectedGame by remember { mutableStateOf<String?>(null) }
+
+    when (selectedGame) {
+        "Tic-Tac-Toe" -> TicTacToeScreen(onBack = { selectedGame = null })
+        "Rock Paper Scissors" -> RockPaperScissorsScreen(onBack = { selectedGame = null })
+        else -> {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Spacer(modifier = Modifier.height(20.dp))
+                Box(
+                    modifier = Modifier
+                        .size(92.dp)
+                        .clip(RoundedCornerShape(28.dp))
+                        .background(MaterialTheme.colorScheme.primaryContainer),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.SportsEsports,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(48.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.height(18.dp))
+                Text(
+                    text = "Offline games",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "Play without an internet connection.",
+                    textAlign = TextAlign.Center,
+                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.75f)
+                )
+                Spacer(modifier = Modifier.height(24.dp))
+                GameChoiceCard(
+                    title = "Tic-Tac-Toe",
+                    description = "A classic two-player game.",
+                    onPlay = { selectedGame = "Tic-Tac-Toe" }
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                GameChoiceCard(
+                    title = "Rock Paper Scissors",
+                    description = "Choose your move and beat the computer.",
+                    onPlay = { selectedGame = "Rock Paper Scissors" }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun GameChoiceCard(
+    title: String,
+    description: String,
+    onPlay: () -> Unit
+) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(20.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = description,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(14.dp))
+            Button(onClick = onPlay) {
+                Text("Play offline")
+            }
+        }
+    }
+}
+
+@Composable
+private fun TicTacToeScreen(onBack: () -> Unit) {
+    var board by remember { mutableStateOf(List(9) { "" }) }
+    var xTurn by remember { mutableStateOf(true) }
+    val winningLines = listOf(
+        listOf(0, 1, 2), listOf(3, 4, 5), listOf(6, 7, 8),
+        listOf(0, 3, 6), listOf(1, 4, 7), listOf(2, 5, 8),
+        listOf(0, 4, 8), listOf(2, 4, 6)
+    )
+    val winner = winningLines.firstNotNullOfOrNull { line ->
+        val value = board[line[0]]
+        if (value.isNotBlank() && line.all { board[it] == value }) value else null
+    }
+    val gameOver = winner != null || board.none { it.isBlank() }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .padding(20.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Spacer(modifier = Modifier.height(20.dp))
-        Box(
-            modifier = Modifier
-                .size(92.dp)
-                .clip(RoundedCornerShape(28.dp))
-                .background(MaterialTheme.colorScheme.primaryContainer),
-            contentAlignment = Alignment.Center
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(
-                imageVector = Icons.Default.SportsEsports,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(48.dp)
+            TextButton(onClick = onBack) {
+                Text("← Games")
+            }
+            Text(
+                text = "Tic-Tac-Toe",
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onBackground,
+                textAlign = TextAlign.Center
             )
+            Spacer(modifier = Modifier.width(70.dp))
         }
         Spacer(modifier = Modifier.height(18.dp))
         Text(
-            text = "Games",
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onBackground
+            text = when {
+                winner != null -> "Player " + winner + " wins!"
+                gameOver -> "It's a draw!"
+                else -> "Player " + (if (xTurn) "X" else "O") + "'s turn"
+            },
+            color = MaterialTheme.colorScheme.onBackground,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold
         )
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = "Take a quick break and play with your friends.",
-            textAlign = TextAlign.Center,
-            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.75f)
-        )
+        Spacer(modifier = Modifier.height(20.dp))
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            board.chunked(3).forEachIndexed { rowIndex, row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    row.forEachIndexed { columnIndex, value ->
+                        val index = rowIndex * 3 + columnIndex
+                        Button(
+                            onClick = {
+                                if (value.isBlank() && !gameOver) {
+                                    val updated = board.toMutableList()
+                                    updated[index] = if (xTurn) "X" else "O"
+                                    board = updated
+                                    xTurn = !xTurn
+                                }
+                            },
+                            enabled = value.isBlank() && !gameOver,
+                            modifier = Modifier.size(86.dp),
+                            contentPadding = PaddingValues(0.dp)
+                        ) {
+                            Text(
+                                text = value,
+                                style = MaterialTheme.typography.headlineMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         Spacer(modifier = Modifier.height(24.dp))
+        Button(onClick = {
+            board = List(9) { "" }
+            xTurn = true
+        }) {
+            Text("New game")
+        }
+    }
+}
+
+@Composable
+private fun RockPaperScissorsScreen(onBack: () -> Unit) {
+    val choices = listOf("Rock", "Paper", "Scissors")
+    var userChoice by remember { mutableStateOf<String?>(null) }
+    var computerChoice by remember { mutableStateOf<String?>(null) }
+
+    val result = if (userChoice != null && computerChoice != null) {
+        when {
+            userChoice == computerChoice -> "It's a draw!"
+            (userChoice == "Rock" && computerChoice == "Scissors") ||
+                (userChoice == "Paper" && computerChoice == "Rock") ||
+                (userChoice == "Scissors" && computerChoice == "Paper") -> "You win!"
+            else -> "Computer wins!"
+        }
+    } else {
+        "Choose your move"
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            TextButton(onClick = onBack) {
+                Text("← Games")
+            }
+            Text(
+                text = "Rock Paper Scissors",
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onBackground,
+                textAlign = TextAlign.Center
+            )
+            Spacer(modifier = Modifier.width(70.dp))
+        }
+        Spacer(modifier = Modifier.height(28.dp))
+
         Card(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(20.dp)) {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
                 Text(
-                    text = "Coming soon",
-                    style = MaterialTheme.typography.titleMedium,
+                    text = result,
+                    style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold
                 )
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(14.dp))
                 Text(
-                    text = "Mini games and friendly challenges will appear here.",
+                    text = "You: " + (userChoice ?: "-"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = "Computer: " + (computerChoice ?: "-"),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+        }
+
+        Spacer(modifier = Modifier.height(20.dp))
+        Text(
+            text = "Pick one",
+            color = MaterialTheme.colorScheme.onBackground,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+
+        choices.forEach { choice ->
+            Button(
+                onClick = {
+                    userChoice = choice
+                    computerChoice = choices.random()
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp)
+            ) {
+                Text(choice)
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+        TextButton(onClick = {
+            userChoice = null
+            computerChoice = null
+        }) {
+            Text("Reset game")
         }
     }
 }
@@ -1180,6 +1765,12 @@ private fun EmptyTabMessage(title: String, message: String) {
     }
 }
 
+private data class ContactPreview(
+    val name: String,
+    val phone: String,
+    val status: String
+)
+
 private data class ChatPreview(
     val name: String,
     val lastMessage: String,
@@ -1188,7 +1779,8 @@ private data class ChatPreview(
 
 private data class MessagePreview(
     val text: String,
-    val fromMe: Boolean
+    val fromMe: Boolean,
+    val id: String = java.util.UUID.randomUUID().toString()
 )
 
 private data class StatusPreview(
