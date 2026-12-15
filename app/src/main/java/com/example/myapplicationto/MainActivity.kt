@@ -120,6 +120,7 @@ class MainActivity : ComponentActivity() {
                 var phoneNumber by remember { mutableStateOf("") }
                 var verificationId by remember { mutableStateOf<String?>(null) }
                 var authError by remember { mutableStateOf<String?>(null) }
+                var requestVersion by remember { mutableStateOf(0) }
                 var isSendingCode by remember { mutableStateOf(false) }
                 var isVerifyingCode by remember { mutableStateOf(false) }
 
@@ -132,6 +133,7 @@ class MainActivity : ComponentActivity() {
                             isVerifyingCode = false
                             isSendingCode = false
                             if (task.isSuccessful) {
+                                requestVersion++
                                 isAuthenticated = true
                                 showOtpScreen = false
                             } else {
@@ -142,6 +144,8 @@ class MainActivity : ComponentActivity() {
                 }
 
                 fun requestPhoneVerification(number: String) {
+                    if (isSendingCode || isVerifyingCode) return
+                    val version = ++requestVersion
                     phoneNumber = number
                     isSendingCode = true
                     authError = null
@@ -151,19 +155,31 @@ class MainActivity : ComponentActivity() {
                             override fun onVerificationCompleted(
                                 credential: PhoneAuthCredential
                             ) {
-                                finishSignIn(credential)
+                                // Only the Verify button may sign in with a user-entered code.
+                                if (version != requestVersion || isAuthenticated) return
+                                if (isSendingCode && credential.smsCode == null) {
+                                    isSendingCode = false
+                                    authError = "Firebase verified instantly without SMS. This app requires an SMS code. Try again later."
+                                }
                             }
 
                             override fun onVerificationFailed(exception: FirebaseException) {
+                                if (version != requestVersion || isAuthenticated) return
                                 isSendingCode = false
-                                authError = exception.localizedMessage
-                                    ?: "Could not send the verification code."
+                                val reason = exception.message.orEmpty()
+                                authError = when {
+                                    "BILLING_NOT_ENABLED" in reason -> "SMS is unavailable. The project owner must enable Firebase billing."
+                                    exception is com.google.firebase.FirebaseTooManyRequestsException -> "Too many attempts. Please try again later."
+                                    exception is com.google.firebase.FirebaseNetworkException -> "Check your internet connection and retry."
+                                    else -> "Could not send SMS. Check your number and retry."
+                                }
                             }
 
                             override fun onCodeSent(
                                 id: String,
                                 token: PhoneAuthProvider.ForceResendingToken
                             ) {
+                                if (version != requestVersion || isAuthenticated) return
                                 resendToken = token
                                 verificationId = id
                                 isSendingCode = false
@@ -186,6 +202,15 @@ class MainActivity : ComponentActivity() {
                     when {
                         isAuthenticated -> {
                             HomeScreen(
+                                logout = {
+                                    auth.signOut()
+                                    isAuthenticated = false
+                                    verificationId = null
+                                    resendToken = null
+                                    phoneNumber = ""
+                                    showOtpScreen = false
+                                    authError = null
+                                },
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .padding(innerPadding)
@@ -199,6 +224,10 @@ class MainActivity : ComponentActivity() {
                                 isVerifying = isVerifyingCode || isSendingCode,
                                 onResend = { requestPhoneVerification(phoneNumber) },
                                 onBack = {
+                                    requestVersion++
+                                    isSendingCode = false
+                                    verificationId = null
+                                    resendToken = null
                                     showOtpScreen = false
                                     authError = null
                                 },
@@ -376,7 +405,7 @@ fun LoginScreen(
             OutlinedTextField(
                 value = phoneNumber,
                 onValueChange = {
-                    phoneNumber = it.filter(Char::isDigit)
+                    phoneNumber = it.filter { digit -> digit in '0'..'9' }
                     validationError = null
                 },
                 singleLine = true,
@@ -472,7 +501,7 @@ fun OtpScreen(
                 ChatAppLogo(Modifier.size(76.dp))
 
                 Spacer(modifier = Modifier.height(20.dp))
-        TextButton(onClick = onBack) {
+        TextButton(enabled = !isVerifying, onClick = onBack) {
             Text("← Change phone number")
         }
 
@@ -498,7 +527,7 @@ fun OtpScreen(
         OutlinedTextField(
             value = otp,
             onValueChange = {
-                otp = it.filter(Char::isDigit).take(6)
+                otp = it.filter { digit -> digit in '0'..'9' }.take(6)
                 onOtpChanged()
             },
             singleLine = true,
@@ -533,8 +562,8 @@ fun OtpScreen(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun HomeScreen(modifier: Modifier = Modifier) {
-    var selectedTab by remember { mutableStateOf(0) }
+fun HomeScreen(modifier: Modifier = Modifier, logout: () -> Unit = {}) {
+    var selectedTab by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(0) }
     var isSearchOpen by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var menuExpanded by remember { mutableStateOf(false) }
@@ -547,12 +576,19 @@ fun HomeScreen(modifier: Modifier = Modifier) {
         return
     }
     val user = FirebaseAuth.getInstance().currentUser ?: return
+    val app = LocalContext.current.applicationContext
+    val prefs = remember(user.uid) { ChatPreferences(app, user.uid) }
+    if (Locked(prefs)) return
+    var panel by androidx.compose.runtime.saveable.rememberSaveable(user.uid) {
+        mutableStateOf<String?>(if (user.displayName.isNullOrBlank()) "Profile & settings" else null)
+    }
+    var archived by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     val chatScope = androidx.compose.runtime.rememberCoroutineScope()
     val store = remember(user.uid) { ChatStore(user, chatScope) }
     var retry by remember { mutableStateOf(0) }
     LaunchedEffect(store, retry) { store.register() }
-    DisposableEffect(store, retry, openChat, selectedTab, aiPage) {
-        val subscription = if (openChat == null && selectedTab == 0 && aiPage == null) store.watchChats() else null
+    DisposableEffect(store, retry, panel, openChat, selectedTab, aiPage) {
+        val subscription = if (panel == null && openChat == null && selectedTab == 0 && aiPage == null) store.watchChats() else null
         onDispose { subscription?.cancel() }
     }
     store.error?.let { detail ->
@@ -564,9 +600,14 @@ fun HomeScreen(modifier: Modifier = Modifier) {
             dismissButton = { TextButton(onClick = { store.error = null; retry++ }) { Text("Sync profile") } }
         )
     }
+    panel?.let {
+        AccountPanel(it, user, prefs, { panel = null }, logout)
+        return
+    }
+    androidx.activity.compose.BackHandler(enabled = archived && openChat == null && aiPage == null) { archived = false }
     if (openChat != null) {
         ChatScreen(
-            store = store,
+            store = store, prefs = prefs,
             chat = openChat!!,
             onBack = { openChat = null }
         )
@@ -575,6 +616,7 @@ fun HomeScreen(modifier: Modifier = Modifier) {
 
     if (aiPage != null) {
         AiAssistantScreen(
+            store = store,
             mode = aiPage!!,
             onBack = { aiPage = null }
         )
@@ -637,28 +679,19 @@ fun HomeScreen(modifier: Modifier = Modifier) {
                         expanded = menuExpanded,
                         onDismissRequest = { menuExpanded = false }
                     ) {
-                        DropdownMenuItem(
-                            text = { Text("New group") },
-                            onClick = { menuExpanded = false }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Starred messages") },
-                            onClick = { menuExpanded = false }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Settings") },
-                            leadingIcon = {
-                                Icon(Icons.Default.Settings, contentDescription = null)
-                            },
-                            onClick = { menuExpanded = false }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Help") },
-                            leadingIcon = {
-                                Icon(Icons.Default.HelpOutline, contentDescription = null)
-                            },
-                            onClick = { menuExpanded = false }
-                        )
+                        listOf("Profile & settings", "Personal notes").forEach { option ->
+                            DropdownMenuItem(text = { Text(option) }, onClick = {
+                                menuExpanded = false
+                                panel = option
+                            })
+                        }
+                        DropdownMenuItem(text = { Text(if (archived) "Show inbox" else "Archived chats") },
+                            onClick = {
+                                menuExpanded = false
+                                selectedTab = 0
+                                archived = !archived
+                                searchQuery = ""
+                            })
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -742,6 +775,7 @@ fun HomeScreen(modifier: Modifier = Modifier) {
                     NavigationBarItem(
                         selected = selectedTab == index,
                         onClick = {
+                            archived = false
                             selectedTab = index
                             isSearchOpen = false
                             searchQuery = ""
@@ -749,6 +783,8 @@ fun HomeScreen(modifier: Modifier = Modifier) {
                         },
                         icon = {
                             Icon(
+                                modifier = Modifier.size(androidx.compose.animation.core.animateDpAsState(
+                                    if (selectedTab == index) 27.dp else 21.dp, label = "Tab size").value),
                                 imageVector = tabIcons[index],
                                 contentDescription = title
                             )
@@ -778,7 +814,7 @@ fun HomeScreen(modifier: Modifier = Modifier) {
                 0 -> {
                     Text(
                         text = if (searchQuery.isBlank()) {
-                            "Recent conversations"
+                            if (archived) "Archived chats" else "Recent conversations"
                         } else {
                             "Search results"
                         },
@@ -788,14 +824,24 @@ fun HomeScreen(modifier: Modifier = Modifier) {
                         color = MaterialTheme.colorScheme.onBackground
                     )
                     ChatList(
-                        chats = store.chats,
+                        chats = store.chats.filter { prefs.active("archive:" + it.id) == archived }
+                            .sortedByDescending { prefs.active("pin:" + it.id) }
+                            .map { chat ->
+                                chat.copy(name = prefs["name:" + chat.id].ifEmpty { chat.name },
+                                    lastMessage = if (prefs.active("hide")) "Private chat" else chat.lastMessage)
+                            },
+                        prefs = prefs, archived = archived,
                         searchQuery = searchQuery,
                         onChatClick = { openChat = it }
                     )
                 }
-                1 -> UpdatesScreen()
-                2 -> ContactsScreen(store.busy, searchQuery) { name, phone ->
-                    store.connect(name, phone) { openChat = it }
+                1 -> UpdatesScreen(store, prefs)
+                2 -> ContactsScreen(prefs, store.busy, searchQuery) { name, phone ->
+                    store.connect(name, phone) {
+                        prefs["name:" + it.id] = name
+                        prefs["phone:" + it.id] = android.telephony.PhoneNumberUtils.formatNumberToE164(phone, "IN").orEmpty()
+                        openChat = it
+                    }
                 }
                 3 -> CallsScreen()
                 4 -> GamesScreen()
@@ -807,10 +853,18 @@ fun HomeScreen(modifier: Modifier = Modifier) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AiAssistantScreen(
+    store: ChatStore,
     mode: String,
     onBack: () -> Unit
 ) {
     val isSummary = mode == "Summarize"
+    var chosen by remember { mutableStateOf<ChatPreview?>(null) }
+    val context = LocalContext.current
+    androidx.activity.compose.BackHandler(onBack = onBack)
+    DisposableEffect(chosen) {
+        chosen?.let { store.watchMessages(it.id) }
+        onDispose { store.clearMessages() }
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -875,34 +929,27 @@ private fun AiAssistantScreen(
                     )
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    if (isSummary) {
-                        Text(
-                            text = "• You and your contact discussed meeting later.\n\n• The conversation is friendly and no urgent action is needed.",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                    Text("Local highlights and template replies · no AI model connected")
+                    if (chosen == null) {
+                        if (store.chats.isEmpty()) Text("Start a conversation in Connect first.")
+                        Column(Modifier.verticalScroll(rememberScrollState())) {
+                            store.chats.forEach { chat ->
+                                TextButton(onClick = { chosen = chat }) { Text(chat.name) }
+                            }
+                        }
                     } else {
-                        Text(
-                            text = "Choose a reply to send:",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Button(
-                            onClick = { },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Sounds great, see you later!")
-                        }
-                        Button(
-                            onClick = { },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Sure, let me check.")
-                        }
-                        Button(
-                            onClick = { },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Thanks for letting me know.")
+                        TextButton(onClick = { chosen = null }) { Text("← Change conversation") }
+                        val lines = if (isSummary) highlights(store.messages.map { it.text })
+                            else replies(store.messages.lastOrNull { !it.fromMe }?.text.orEmpty())
+                        if (lines.isEmpty()) Text("No matching messages loaded yet.")
+                        Column(Modifier.verticalScroll(rememberScrollState())) {
+                            lines.forEach { line ->
+                                if (isSummary) Text("• $line", Modifier.padding(vertical = 6.dp))
+                                else TextButton(onClick = {
+                                    val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+                                    clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("Reply", line))
+                                }) { Text("Copy · $line") }
+                            }
                         }
                     }
                 }
@@ -912,60 +959,87 @@ private fun AiAssistantScreen(
 }
 
 @Composable
-private fun ContactsScreen(busy: Boolean, query: String, connect: (String, String) -> Unit) {
+private fun ContactsScreen(prefs: ChatPreferences, busy: Boolean, query: String, connect: (String, String) -> Unit) {
     val context = LocalContext.current
-    var hasContactsPermission by remember {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.READ_CONTACTS
-            ) == PackageManager.PERMISSION_GRANTED
-        )
-    }
+    val activity = context as? ComponentActivity
+    fun allowed() = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) ==
+        PackageManager.PERMISSION_GRANTED
+    fun rationale() = activity?.shouldShowRequestPermissionRationale(Manifest.permission.READ_CONTACTS) == true
+    var hasContactsPermission by remember { mutableStateOf(allowed()) }
+    var denied by remember { mutableStateOf(false) }
+    var settings by remember { mutableStateOf(false) }
+    var revision by remember { mutableStateOf(0) }
+    var loading by remember { mutableStateOf(true) }
+    var failed by remember { mutableStateOf(false) }
     var contacts by remember { mutableStateOf<List<ContactPreview>>(emptyList()) }
-
-    val permissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         hasContactsPermission = granted
+        denied = !granted
+        settings = !granted && !rationale()
     }
-
-    LaunchedEffect(hasContactsPermission) {
-        if (hasContactsPermission) {
-            contacts = withContext(Dispatchers.IO) {
-                val loadedContacts = mutableListOf<ContactPreview>()
-                val projection = arrayOf(
-                    ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
-                    ContactsContract.CommonDataKinds.Phone.NUMBER
-                )
-                val cursor = context.contentResolver.query(
-                    ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
-                    projection,
-                    null,
-                    null,
-                    ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME + " ASC"
-                )
-
-                cursor?.use {
-                    val nameIndex = it.getColumnIndex(
-                        ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME
-                    )
-                    val numberIndex = it.getColumnIndex(
-                        ContactsContract.CommonDataKinds.Phone.NUMBER
-                    )
-                    while (it.moveToNext()) {
-                        val name = it.getString(nameIndex).orEmpty()
-                        val number = it.getString(numberIndex).orEmpty()
-                        if (name.isNotBlank() && number.isNotBlank()) {
-                            loadedContacts.add(
-                                ContactPreview(name, number, "Phone contact")
-                            )
-                        }
-                    }
-                }
-
-                loadedContacts.distinctBy { it.name + it.phone }
+    DisposableEffect(activity) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                hasContactsPermission = allowed()
+                revision++
             }
+        }
+        activity?.lifecycle?.addObserver(observer)
+        onDispose { activity?.lifecycle?.removeObserver(observer) }
+    }
+    LaunchedEffect(hasContactsPermission, revision) {
+        contacts = emptyList()
+        if (!hasContactsPermission) return@LaunchedEffect
+        loading = true
+        failed = false
+        try {
+            contacts = readPhoneBook(context)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: SecurityException) {
+            hasContactsPermission = allowed()
+            failed = true
+        } catch (_: RuntimeException) {
+            failed = true
+        } finally {
+            loading = false
+        }
+    }
+    DisposableEffect(context, hasContactsPermission) {
+        val handler = android.os.Handler(android.os.Looper.getMainLooper())
+        val reload = Runnable { revision++ }
+        val observer = object : android.database.ContentObserver(handler) {
+            override fun onChange(selfChange: Boolean) {
+                handler.removeCallbacks(reload)
+                handler.postDelayed(reload, 450L)
+            }
+        }
+        var registered = false
+        if (hasContactsPermission) {
+            try {
+                context.contentResolver.registerContentObserver(ContactsContract.Contacts.CONTENT_URI, true, observer)
+                registered = true
+            } catch (_: SecurityException) { hasContactsPermission = allowed() }
+        }
+        onDispose {
+            if (registered) context.contentResolver.unregisterContentObserver(observer)
+            handler.removeCallbacks(reload)
+        }
+    }
+    var favouritesOnly by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    fun favourite(c: ContactPreview) = when (prefs["favourite:" + c.key]) {
+        "yes" -> true
+        "no" -> false
+        else -> c.starred
+    }
+    val filtered = remember(contacts, query) { contacts.filter { it.matches(query) } }
+    val visible = if (favouritesOnly) filtered.filter(::favourite) else filtered
+    fun addContact() {
+        try {
+            context.startActivity(android.content.Intent(android.content.Intent.ACTION_INSERT)
+                .setType(ContactsContract.Contacts.CONTENT_TYPE))
+        } catch (_: android.content.ActivityNotFoundException) {
+            android.widget.Toast.makeText(context, "No Contacts app installed", android.widget.Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -992,28 +1066,42 @@ private fun ContactsScreen(busy: Boolean, query: String, connect: (String, Strin
             )
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = "Allow access to show the contacts saved on your phone.",
+                text = if (denied || rationale()) "Allow Contacts to see saved names and numbers. You can keep using Chats without access."
+                    else "Names and numbers stay on this device. Tap a contact to check that number with Firebase.",
                 textAlign = TextAlign.Center,
                 color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.75f)
             )
             Spacer(modifier = Modifier.height(20.dp))
             Button(onClick = {
-                permissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+                if (settings) {
+                    context.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        android.net.Uri.fromParts("package", context.packageName, null)))
+                } else {
+                    permissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+                }
             }) {
-                Text("Allow contacts")
+                Text(if (settings) "Open app settings" else "Allow contacts")
             }
         }
-    } else if (contacts.isEmpty()) {
+    } else if (loading || failed || filtered.isEmpty()) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(24.dp),
             contentAlignment = Alignment.Center
         ) {
-            Text(
-                text = "No phone contacts found.",
-                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.75f)
-            )
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(when {
+                    loading -> "Loading contacts…"
+                    failed -> "Couldn't read contacts."
+                    contacts.isEmpty() -> "No saved phone numbers on this device."
+                    else -> "No matching contacts."
+                }, color = Color.White)
+                if (!loading) {
+                    Button(onClick = { revision++ }) { Text("Refresh") }
+                    TextButton(onClick = ::addContact) { Text("+ New contact", color = Color.White) }
+                }
+            }
         }
     } else {
         LazyColumn(
@@ -1023,7 +1111,7 @@ private fun ContactsScreen(busy: Boolean, query: String, connect: (String, Strin
         ) {
             item {
                 Text(
-                    text = if (busy) "Connecting…" else "Tap to check a number and open chat",
+                    text = if (busy) "Connecting…" else "${filtered.size} numbers · Tap to check registration",
                     modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
@@ -1031,7 +1119,17 @@ private fun ContactsScreen(busy: Boolean, query: String, connect: (String, Strin
                 )
             }
 
-            items(contacts.filter { it.name.contains(query, true) || it.phone.contains(query) }) { contact ->
+            item {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    TextButton(onClick = { favouritesOnly = !favouritesOnly }) {
+                        Text(if (favouritesOnly) "Show all" else "★ Favourites", color = Color.White)
+                    }
+                    TextButton(onClick = ::addContact) { Text("+ New", color = Color.White) }
+                    TextButton(onClick = { revision++ }) { Text("Refresh", color = Color.White) }
+                }
+            }
+            if (visible.isEmpty()) item { Text("Tap a star in All to add a favourite.", color = Color.White) }
+            items(visible, key = { it.key }) { contact ->
                 Card(modifier = Modifier.fillMaxWidth().clickable(enabled = !busy) {
                     connect(contact.name, contact.phone)
                 }) {
@@ -1039,20 +1137,7 @@ private fun ContactsScreen(busy: Boolean, query: String, connect: (String, Strin
                         modifier = Modifier.padding(16.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(54.dp)
-                                .clip(RoundedCornerShape(50))
-                                .background(MaterialTheme.colorScheme.primaryContainer),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = contact.name.take(1).uppercase(),
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
+                        ContactPhoto(contact, revision)
 
                         Spacer(modifier = Modifier.width(14.dp))
 
@@ -1067,301 +1152,14 @@ private fun ContactsScreen(busy: Boolean, query: String, connect: (String, Strin
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
-                            Text(
-                                text = contact.status,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            Birthday(contact.name)
                         }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ChatList(
-    chats: List<ChatPreview>,
-    searchQuery: String = "",
-    onChatClick: (ChatPreview) -> Unit = {}
-) {
-    if (chats.isEmpty()) {
-        Text("Open Connect to start a conversation.", Modifier.padding(20.dp), color = Color.White)
-        return
-    }
-    val filteredChats = chats.filter {
-        searchQuery.isBlank() ||
-            it.name.contains(searchQuery, ignoreCase = true) ||
-            it.lastMessage.contains(searchQuery, ignoreCase = true)
-    }
-
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        items(filteredChats) { chat ->
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onChatClick(chat) }
-            ) {
-                Row(
-                    modifier = Modifier.padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = chat.name.take(1),
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-
-                    Spacer(modifier = Modifier.width(16.dp))
-
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = chat.name,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = chat.lastMessage,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-
-                    Text(
-                        text = chat.time,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
-@Composable
-private fun ChatScreen(
-    store: ChatStore,
-    chat: ChatPreview,
-    onBack: () -> Unit
-) {
-    var messageText by remember { mutableStateOf("") }
-    var chatMenuExpanded by remember { mutableStateOf(false) }
-    var messageMenuIndex by remember { mutableStateOf<String?>(null) }
-    var deletedMessageIds by remember { mutableStateOf(setOf<String>()) }
-    androidx.activity.compose.BackHandler(onBack = onBack)
-    DisposableEffect(store, chat.id) {
-        store.watchMessages(chat.id)
-        onDispose { store.clearMessages() }
-    }
-
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            TopAppBar(
-                title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(RoundedCornerShape(50))
-                                .background(MaterialTheme.colorScheme.primaryContainer),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = chat.name.take(1),
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column {
-                            Text(
-                                text = chat.name,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "Private chat",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = Icons.Default.ArrowBack,
-                            contentDescription = "Back"
-                        )
-                    }
-                },
-                actions = {
-                    IconButton(onClick = { }) {
-                        Icon(
-                            imageVector = Icons.Default.Phone,
-                            contentDescription = "Voice call"
-                        )
-                    }
-                    IconButton(onClick = { }) {
-                        Icon(
-                            imageVector = Icons.Default.VideoCall,
-                            contentDescription = "Video call"
-                        )
-                    }
-                    Box {
-                        IconButton(onClick = { chatMenuExpanded = true }) {
-                            Icon(
-                                imageVector = Icons.Default.MoreVert,
-                                contentDescription = "Chat options"
-                            )
-                        }
-                        DropdownMenu(
-                            expanded = chatMenuExpanded,
-                            onDismissRequest = { chatMenuExpanded = false }
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("Contact info") },
-                                onClick = { chatMenuExpanded = false }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Search messages") },
-                                onClick = { chatMenuExpanded = false }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Mute notifications") },
-                                onClick = { chatMenuExpanded = false }
-                            )
-                        }
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Color.White,
-                    titleContentColor = MaterialTheme.colorScheme.onSurface,
-                    navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
-                    actionIconContentColor = MaterialTheme.colorScheme.onSurface
-                )
-            )
-        },
-        bottomBar = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(Color.White)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedTextField(
-                        value = messageText,
-                        onValueChange = { messageText = it.take(4000) },
-                        placeholder = { Text("Type a message") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Button(
-                        onClick = {
-                            if (messageText.isNotBlank()) {
-                                val body = messageText.trim()
-                                messageText = ""
-                                store.send(chat.id, body) {
-                                    if (messageText.isEmpty()) messageText = body
-                                }
-                            }
-                        },
-                        enabled = messageText.isNotBlank()
-                    ) {
-                        Text("Send")
-                    }
-                }
-            }
-        }
-    ) { innerPadding ->
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background)
-                .padding(innerPadding),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            items(store.messages, key = { it.id }) { message ->
-                AnimatedVisibility(
-                    visible = message.id !in deletedMessageIds,
-                    exit = fadeOut(tween(450)) +
-                        shrinkVertically(tween(450)) +
-                        scaleOut(tween(450))
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = if (message.fromMe) {
-                            Arrangement.End
-                        } else {
-                            Arrangement.Start
-                        }
-                    ) {
-                        Box {
-                            Card(
-                                modifier = Modifier.combinedClickable(
-                                    onClick = { },
-                                    onLongClick = {
-                                        if (message.fromMe) messageMenuIndex = message.id
-                                    }
-                                ),
-                                colors = CardDefaults.cardColors(
-                                    containerColor = if (message.fromMe) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.surface
-                                    }
-                                ),
-                                shape = RoundedCornerShape(
-                                    topStart = 18.dp,
-                                    topEnd = 18.dp,
-                                    bottomStart = if (message.fromMe) 18.dp else 4.dp,
-                                    bottomEnd = if (message.fromMe) 4.dp else 18.dp
-                                )
-                            ) {
-                                Text(
-                                    text = message.text,
-                                    modifier = Modifier.padding(
-                                        horizontal = 16.dp,
-                                        vertical = 12.dp
-                                    ),
-                                    color = if (message.fromMe) {
-                                        MaterialTheme.colorScheme.onPrimary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurface
-                                    }
-                                )
-                            }
-
-                            DropdownMenu(
-                                expanded = messageMenuIndex == message.id,
-                                onDismissRequest = { messageMenuIndex = null }
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text("Delete for both") },
-                                    onClick = {
-                                        deletedMessageIds =
-                                            deletedMessageIds + message.id
-                                        store.delete(chat.id, message) {
-                                            deletedMessageIds = deletedMessageIds - message.id
-                                        }
-                                        messageMenuIndex = null
-                                    }
-                                )
-                            }
+                        val selected = favourite(contact)
+                        IconButton(onClick = {
+                            prefs["favourite:" + contact.key] = if (selected) "no" else "yes"
+                        }) {
+                            Text(if (selected) "★" else "☆", style = MaterialTheme.typography.headlineMedium,
+                                color = MaterialTheme.colorScheme.primary)
                         }
                     }
                 }
@@ -1743,146 +1541,6 @@ private fun CallsScreen() {
 }
 
 @Composable
-private fun UpdatesScreen() {
-    val recentUpdates = listOf(
-        StatusPreview("Aarav", "Today, 10:15 AM"),
-        StatusPreview("Priya", "Today, 9:42 AM"),
-        StatusPreview("Study Group", "Yesterday, 8:30 PM")
-    )
-
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        item {
-            Text(
-                text = "Status",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-
-        item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surface
-                )
-            ) {
-                Row(
-                    modifier = Modifier.padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(54.dp)
-                            .clip(RoundedCornerShape(50))
-                            .background(MaterialTheme.colorScheme.primary),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "+",
-                            style = MaterialTheme.typography.headlineSmall,
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.width(16.dp))
-
-                    Column {
-                        Text(
-                            text = "My status",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "Tap to add a status update",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-        }
-
-        item {
-            Text(
-                text = "Recent updates",
-                modifier = Modifier.padding(top = 10.dp),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-
-        items(recentUpdates) { status ->
-            StatusRow(status)
-        }
-
-        item {
-            Text(
-                text = "Viewed updates",
-                modifier = Modifier.padding(top = 10.dp),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-
-        item {
-            Text(
-                text = "No viewed updates",
-                modifier = Modifier.padding(vertical = 18.dp),
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }
-}
-
-@Composable
-private fun StatusRow(status: StatusPreview) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(
-            modifier = Modifier
-                .size(54.dp)
-                .clip(RoundedCornerShape(50))
-                .background(MaterialTheme.colorScheme.primaryContainer),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = status.name.take(1),
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary
-            )
-        }
-
-        Spacer(modifier = Modifier.width(16.dp))
-
-        Column {
-            Text(
-                text = status.name,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold
-            )
-            Text(
-                text = status.time,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }
-}
-
-@Composable
 private fun EmptyTabMessage(title: String, message: String) {
     Column(
         modifier = Modifier
@@ -1901,16 +1559,9 @@ private fun EmptyTabMessage(title: String, message: String) {
     }
 }
 
-private data class ContactPreview(
-    val name: String,
-    val phone: String,
-    val status: String
-)
 
-private data class StatusPreview(
-    val name: String,
-    val time: String
-)
+
+
 
 private data class CallPreview(
     val name: String,
