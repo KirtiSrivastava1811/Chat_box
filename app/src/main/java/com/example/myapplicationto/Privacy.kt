@@ -103,10 +103,7 @@ internal fun pickDate(context: Context, birthday: Boolean = false, picked: (Long
     }.show()
 }
 
-@Composable
-internal fun Birthday(name: String) {
-    val context = LocalContext.current
-    TextButton(onClick = {
+internal fun chooseBirthday(context: android.content.Context, name: String) {
         pickDate(context, true) { time ->
             val intent = Intent(Intent.ACTION_INSERT, CalendarContract.Events.CONTENT_URI)
                 .putExtra(CalendarContract.Events.TITLE, "$name’s birthday")
@@ -118,5 +115,4 @@ internal fun Birthday(name: String) {
                 context.notice("Choose a reminder and save in Calendar.")
             } catch (_: ActivityNotFoundException) { context.notice("Install a calendar app to save reminders.") }
         }
-    }) { Text("🎂 Birthday") }
 }

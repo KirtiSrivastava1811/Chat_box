@@ -19,14 +19,18 @@ internal fun UpdatesScreen(store: ChatStore, prefs: ChatPreferences) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
-            Text("24-hour updates", style = MaterialTheme.typography.headlineSmall)
-            Text("Pick a conversation. Only you and this contact can see its updates.")
+            SectionIntro("24-hour updates", "Pick a contact to share a private status.")
         }
-        if (store.chats.isEmpty()) item { Text("Open a conversation in Connect first.") }
+        if (store.chats.isEmpty()) item { Text("Tap + in Chats to start a conversation.") }
         items(store.chats, key = { it.id }) { chat ->
             Card(Modifier.fillMaxWidth()) {
-                TextButton(onClick = { selected = if (selected == chat) null else chat }) {
-                    Text(prefs["name:" + chat.id].ifBlank { chat.name })
+                TextButton(onClick = { selected = if (selected?.id == chat.id) null else chat }) {
+                    val name = prefs["name:" + chat.id].ifBlank { chat.name }
+                    Row(Modifier.fillMaxWidth().padding(6.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Avatar(name)
+                        Text(name, Modifier.weight(1f).padding(horizontal = 12.dp), style = MaterialTheme.typography.titleMedium)
+                        Text(if (selected?.id == chat.id) "Close" else "View")
+                    }
                 }
                 if (selected?.id == chat.id) {
                     var draft by remember { mutableStateOf("") }

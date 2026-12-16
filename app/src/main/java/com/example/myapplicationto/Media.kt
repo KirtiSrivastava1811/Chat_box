@@ -36,7 +36,7 @@ private fun scaled(bytes: ByteArray): Bitmap {
     return requireNotNull(BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options))
 }
 
-private fun readFile(context: Context, uri: Uri, image: Boolean): ByteArray {
+internal fun readFile(context: Context, uri: Uri, image: Boolean): ByteArray {
     val max = if (image) 12 * 1024 * 1024 else LIMIT
     val out = ByteArrayOutputStream()
     requireNotNull(context.contentResolver.openInputStream(uri)).use { input ->

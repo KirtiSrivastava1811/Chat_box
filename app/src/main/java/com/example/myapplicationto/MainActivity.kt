@@ -27,6 +27,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -93,6 +99,20 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
 import com.example.myapplicationto.ui.theme.ChatBlue
 import com.example.myapplicationto.ui.theme.ChatBlueDark
 import com.example.myapplicationto.ui.theme.MyApplicationToTheme
@@ -114,11 +134,12 @@ class MainActivity : ComponentActivity() {
         setContent {
             MyApplicationToTheme {
                 val auth = remember { FirebaseAuth.getInstance() }
-                var showOtpScreen by remember { mutableStateOf(false) }
+
+                var showOtpScreen by rememberSaveable { mutableStateOf(false) }
                 var isAuthenticated by remember { mutableStateOf(auth.currentUser != null) }
                 var resendToken by remember { mutableStateOf<PhoneAuthProvider.ForceResendingToken?>(null) }
-                var phoneNumber by remember { mutableStateOf("") }
-                var verificationId by remember { mutableStateOf<String?>(null) }
+                var phoneNumber by rememberSaveable { mutableStateOf("") }
+                var verificationId by rememberSaveable { mutableStateOf<String?>(null) }
                 var authError by remember { mutableStateOf<String?>(null) }
                 var requestVersion by remember { mutableStateOf(0) }
                 var isSendingCode by remember { mutableStateOf(false) }
@@ -157,9 +178,9 @@ class MainActivity : ComponentActivity() {
                             ) {
                                 // Only the Verify button may sign in with a user-entered code.
                                 if (version != requestVersion || isAuthenticated) return
-                                if (isSendingCode && credential.smsCode == null) {
+                                if (isSendingCode && verificationId == null) {
                                     isSendingCode = false
-                                    authError = "Firebase verified instantly without SMS. This app requires an SMS code. Try again later."
+                                    authError = "No manual code was issued. This app requires a code. Please try again later."
                                 }
                             }
 
@@ -168,6 +189,7 @@ class MainActivity : ComponentActivity() {
                                 isSendingCode = false
                                 val reason = exception.message.orEmpty()
                                 authError = when {
+
                                     "BILLING_NOT_ENABLED" in reason -> "SMS is unavailable. The project owner must enable Firebase billing."
                                     exception is com.google.firebase.FirebaseTooManyRequestsException -> "Too many attempts. Please try again later."
                                     exception is com.google.firebase.FirebaseNetworkException -> "Check your internet connection and retry."
@@ -195,6 +217,7 @@ class MainActivity : ComponentActivity() {
                         .apply { resendToken?.let { setForceResendingToken(it) } }
                         .build()
 
+
                     PhoneAuthProvider.verifyPhoneNumber(options)
                 }
 
@@ -211,9 +234,7 @@ class MainActivity : ComponentActivity() {
                                     showOtpScreen = false
                                     authError = null
                                 },
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(innerPadding)
+                                modifier = Modifier.fillMaxSize()
                             )
                         }
 
@@ -222,6 +243,7 @@ class MainActivity : ComponentActivity() {
                                 phoneNumber = phoneNumber,
                                 errorMessage = authError,
                                 isVerifying = isVerifyingCode || isSendingCode,
+
                                 onResend = { requestPhoneVerification(phoneNumber) },
                                 onBack = {
                                     requestVersion++
@@ -241,7 +263,7 @@ class MainActivity : ComponentActivity() {
                                 },
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .padding(innerPadding)
+                                    .padding(innerPadding).consumeWindowInsets(innerPadding).imePadding()
                             )
                         }
 
@@ -249,10 +271,11 @@ class MainActivity : ComponentActivity() {
                             LoginScreen(
                                 errorMessage = authError,
                                 isSendingCode = isSendingCode,
+
                                 onContinue = { resendToken = null; requestPhoneVerification(it) },
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .padding(innerPadding)
+                                    .padding(innerPadding).consumeWindowInsets(innerPadding).imePadding()
                             )
                         }
                     }
@@ -326,28 +349,22 @@ fun LoginScreen(
     modifier: Modifier = Modifier,
     errorMessage: String? = null,
     isSendingCode: Boolean = false,
+
     onContinue: (String) -> Unit = {}
 ) {
-    var phoneNumber by remember { mutableStateOf("") }
+    var phoneNumber by rememberSaveable { mutableStateOf("") }
     var validationError by remember { mutableStateOf<String?>(null) }
     val displayedError = validationError ?: errorMessage
 
     Box(
         modifier = modifier
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        ChatBlueDark,
-                        MaterialTheme.colorScheme.background
-                    )
-                )
-            )
+            .midnight()
             .padding(16.dp),
         contentAlignment = Alignment.Center
     ) {
         Card(
             modifier = Modifier
-                .fillMaxWidth()
+                .widthIn(max = 480.dp).fillMaxWidth()
                 .verticalScroll(rememberScrollState()),
             shape = RoundedCornerShape(28.dp),
             colors = CardDefaults.cardColors(containerColor = Color.White),
@@ -358,11 +375,14 @@ fun LoginScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
-                ChatAppLogo(Modifier.size(76.dp))
+                Box(Modifier.size(84.dp).clip(RoundedCornerShape(26.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
+                    ChatAppLogo(Modifier.size(64.dp))
+                }
 
                 Spacer(modifier = Modifier.height(20.dp))
         Text(
-            text = "Welcome to ChatApp",
+            text = "Welcome to ChatBox",
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.primary
@@ -376,54 +396,32 @@ fun LoginScreen(
             textAlign = TextAlign.Center
         )
 
-        Spacer(modifier = Modifier.height(32.dp))
-
-        Text(
-            text = "Phone number",
-            modifier = Modifier.fillMaxWidth(),
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold
+        Spacer(Modifier.height(24.dp))
+        OutlinedTextField(
+            value = phoneNumber,
+            onValueChange = { input ->
+                val digits = input.filter { it in '0'..'9' }
+                phoneNumber = if (input.trimStart().startsWith("+91")) digits.removePrefix("91") else digits
+                validationError = null
+            },
+            singleLine = true,
+            enabled = !isSendingCode,
+            leadingIcon = { Text(COUNTRY_CODE, Modifier.padding(start = 14.dp, end = 6.dp), color = ChatBlueDark) },
+            label = { Text("Mobile number") },
+            placeholder = { Text("98765 43210") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+            isError = displayedError != null,
+            modifier = Modifier.fillMaxWidth()
         )
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.Top
-        ) {
-            OutlinedTextField(
-                value = COUNTRY_CODE,
-                onValueChange = {},
-                readOnly = true,
-                singleLine = true,
-                label = { Text("Code") },
-                modifier = Modifier.width(92.dp)
-            )
-
-            Spacer(modifier = Modifier.width(12.dp))
-
-            OutlinedTextField(
-                value = phoneNumber,
-                onValueChange = {
-                    phoneNumber = it.filter { digit -> digit in '0'..'9' }
-                    validationError = null
-                },
-                singleLine = true,
-                label = { Text("Mobile number") },
-                placeholder = { Text("9876543210") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                isError = displayedError != null,
-                supportingText = {
-                    displayedError?.let { Text(it) }
-                },
-                modifier = Modifier.weight(1f)
-            )
+        displayedError?.let { detail ->
+            Text(detail, Modifier.fillMaxWidth().padding(top = 8.dp),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
         }
 
         Spacer(modifier = Modifier.height(16.dp))
 
         Text(
-            text = "Firebase will send a verification SMS to this number.",
+            text = "We’ll send a 6-digit code by SMS.",
             modifier = Modifier.fillMaxWidth(),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -467,6 +465,7 @@ fun OtpScreen(
     modifier: Modifier = Modifier,
     errorMessage: String? = null,
     isVerifying: Boolean = false,
+
     onResend: () -> Unit = {},
     onOtpChanged: () -> Unit = {}
 ) {
@@ -474,20 +473,13 @@ fun OtpScreen(
 
     Box(
         modifier = modifier
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        ChatBlueDark,
-                        MaterialTheme.colorScheme.background
-                    )
-                )
-            )
+            .midnight()
             .padding(16.dp),
         contentAlignment = Alignment.Center
     ) {
         Card(
             modifier = Modifier
-                .fillMaxWidth()
+                .widthIn(max = 480.dp).fillMaxWidth()
                 .verticalScroll(rememberScrollState()),
             shape = RoundedCornerShape(28.dp),
             colors = CardDefaults.cardColors(containerColor = Color.White),
@@ -498,7 +490,10 @@ fun OtpScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
-                ChatAppLogo(Modifier.size(76.dp))
+                Box(Modifier.size(84.dp).clip(RoundedCornerShape(26.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
+                    ChatAppLogo(Modifier.size(64.dp))
+                }
 
                 Spacer(modifier = Modifier.height(20.dp))
         TextButton(enabled = !isVerifying, onClick = onBack) {
@@ -564,15 +559,20 @@ fun OtpScreen(
 @Composable
 fun HomeScreen(modifier: Modifier = Modifier, logout: () -> Unit = {}) {
     var selectedTab by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(0) }
-    var isSearchOpen by remember { mutableStateOf(false) }
-    var searchQuery by remember { mutableStateOf("") }
+    var isSearchOpen by rememberSaveable { mutableStateOf(false) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
     var menuExpanded by remember { mutableStateOf(false) }
     var showAiPanel by remember { mutableStateOf(false) }
     var aiPage by remember { mutableStateOf<String?>(null) }
-    var openChat by remember { mutableStateOf<ChatPreview?>(null) }
+    val chatSaver = remember {
+        androidx.compose.runtime.saveable.listSaver<ChatPreview?, String>(
+            save = { if (it == null) emptyList() else listOf(it.id, it.name, it.time) },
+            restore = { ChatPreview(it[0], it[1], "", it[2]) })
+    }
+    var openChat by rememberSaveable(stateSaver = chatSaver) { mutableStateOf<ChatPreview?>(null) }
 
     if (androidx.compose.ui.platform.LocalInspectionMode.current) {
-        Text("Chat box")
+        Text("ChatBox")
         return
     }
     val user = FirebaseAuth.getInstance().currentUser ?: return
@@ -591,13 +591,67 @@ fun HomeScreen(modifier: Modifier = Modifier, logout: () -> Unit = {}) {
         val subscription = if (panel == null && openChat == null && selectedTab == 0 && aiPage == null) store.watchChats() else null
         onDispose { subscription?.cancel() }
     }
+    if (panel == "New chat" || panel == "Birthdays") {
+        val context = LocalContext.current
+        var query by rememberSaveable { mutableStateOf("") }
+        val close = { store.cancelConnect(); panel = null }
+        androidx.activity.compose.BackHandler { close() }
+        fun start(name: String, number: String) {
+            store.connect(name, number) {
+                prefs["name:" + it.id] = name
+                prefs["phone:" + it.id] = android.telephony.PhoneNumberUtils.formatNumberToE164(number, "IN").orEmpty()
+                selectedTab = 0
+                archived = false
+                panel = null
+                openChat = it
+            }
+        }
+        store.issue?.let { issue ->
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { store.issue = null },
+                title = { Text(issue.name) },
+                text = { Text(issue.detail) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        store.issue = null
+                        if (issue.invite) {
+                            val intent = android.content.Intent(android.content.Intent.ACTION_SENDTO,
+                                android.net.Uri.fromParts("smsto", issue.number, null))
+                                .putExtra("sms_body", "Join me on ChatBox! Sign in with this number so we can chat.")
+                            try { context.startActivity(intent) }
+                            catch (_: android.content.ActivityNotFoundException) {
+                                android.widget.Toast.makeText(context, "No SMS app installed", android.widget.Toast.LENGTH_SHORT).show()
+                            }
+                        } else if (issue.retry) start(issue.name, issue.number)
+                    }) { Text(if (issue.invite) "Draft SMS invite" else if (issue.retry) "Retry" else "OK") }
+                },
+                dismissButton = {
+                    if (issue.retry || issue.invite) TextButton(onClick = { store.issue = null }) { Text("Cancel") }
+                }
+            )
+        }
+        Scaffold(topBar = {
+            TopAppBar(title = { Text(panel.orEmpty()) }, navigationIcon = {
+                IconButton(onClick = close) { Icon(Icons.Default.ArrowBack, "Back") }
+            })
+        }) { padding ->
+            Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding().midnight()) {
+                OutlinedTextField(value = query, onValueChange = { query = it }, singleLine = true,
+                    placeholder = { Text("Search name or number") },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+                        .background(Color.White, RoundedCornerShape(24.dp)), shape = RoundedCornerShape(24.dp))
+                ContactsScreen(prefs, store.busy, query, panel == "Birthdays", ::start)
+            }
+        }
+        return
+    }
     store.error?.let { detail ->
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { store.error = null },
-            title = { Text("Chat box") },
+            title = { Text("ChatBox") },
             text = { Text(detail) },
             confirmButton = { TextButton(onClick = { store.error = null }) { Text("OK") } },
-            dismissButton = { TextButton(onClick = { store.error = null; retry++ }) { Text("Sync profile") } }
+            dismissButton = { TextButton(onClick = { store.error = null; retry++ }) { Text("Retry sync") } }
         )
     }
     panel?.let {
@@ -623,15 +677,33 @@ fun HomeScreen(modifier: Modifier = Modifier, logout: () -> Unit = {}) {
         return
     }
 
-    val tabs = listOf("Chats", "Updates", "Connect", "Calls", "Games")
+    val tabs = listOf("Chats", "Updates", "Calls", "Games")
     val tabIcons = listOf(
         Icons.AutoMirrored.Filled.Chat,
         Icons.Default.Update,
-        Icons.Default.PersonAdd,
         Icons.Default.Phone,
         Icons.Default.SportsEsports
     )
 
+    var inboxFilter by rememberSaveable { mutableStateOf("All") }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(isSearchOpen) {
+        if (isSearchOpen) focus.requestFocus()
+    }
+    val config = LocalConfiguration.current
+    val compact = config.screenWidthDp < 380 || LocalDensity.current.fontScale > 1.15f
+    val short = config.screenHeightDp < 480
+    val connectNow = {
+        panel = "New chat"
+        searchQuery = ""
+        isSearchOpen = false
+        showAiPanel = false
+    }
+    androidx.activity.compose.BackHandler(isSearchOpen || showAiPanel) {
+        isSearchOpen = false
+        showAiPanel = false
+        searchQuery = ""
+    }
     Scaffold(
         modifier = modifier,
         containerColor = MaterialTheme.colorScheme.background,
@@ -639,37 +711,43 @@ fun HomeScreen(modifier: Modifier = Modifier, logout: () -> Unit = {}) {
             TopAppBar(
                 title = {
                     if (isSearchOpen) {
-                        OutlinedTextField(
+                        androidx.compose.material3.TextField(
                             value = searchQuery,
                             onValueChange = { searchQuery = it },
-                            placeholder = { Text(if (selectedTab == 2) "Search contacts" else "Search chats") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
+                            placeholder = { Text("Search chats", maxLines = 1) },
+                            singleLine = true, shape = CircleShape,
+                            colors = androidx.compose.material3.TextFieldDefaults.colors(
+                                focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
+                            modifier = Modifier.fillMaxWidth().focusRequester(focus)
                         )
                     } else {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            ChatAppLogo(Modifier.size(34.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "Chat box",
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
+                        Text(
+                            text = if (selectedTab == 0) "ChatBox" else tabs[selectedTab],
+                            color = ChatBlueDark, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 },
                 navigationIcon = {
-                    IconButton(onClick = {
+                    if (!isSearchOpen) IconButton(onClick = { panel = "Profile & settings" }, modifier = Modifier.semantics { contentDescription = "Profile and settings" }) {
+                        Avatar(user.displayName.orEmpty().ifBlank { "Me" }, 36, prefs["portrait"])
+                    }
+                },
+                actions = {
+                    if (selectedTab == 0 && short && !isSearchOpen) IconButton(onClick = connectNow) { Icon(Icons.Default.Add, "New chat") }
+                    if (selectedTab == 0) IconButton(onClick = {
+                        showAiPanel = false
                         isSearchOpen = !isSearchOpen
                         if (!isSearchOpen) searchQuery = ""
                     }) {
                         Icon(
-                            imageVector = Icons.Default.Search,
+                            imageVector = if (isSearchOpen) Icons.Default.Close else Icons.Default.Search,
                             contentDescription = if (isSearchOpen) "Close search" else "Search"
                         )
                     }
-                },
-                actions = {
-                    IconButton(onClick = { menuExpanded = true }) {
+                    if (!isSearchOpen) IconButton(onClick = { menuExpanded = true }) {
                         Icon(
                             imageVector = Icons.Default.MoreVert,
                             contentDescription = "More options"
@@ -679,7 +757,7 @@ fun HomeScreen(modifier: Modifier = Modifier, logout: () -> Unit = {}) {
                         expanded = menuExpanded,
                         onDismissRequest = { menuExpanded = false }
                     ) {
-                        listOf("Profile & settings", "Personal notes").forEach { option ->
+                        listOf("Profile & settings", "Personal notes", "Birthdays").forEach { option ->
                             DropdownMenuItem(text = { Text(option) }, onClick = {
                                 menuExpanded = false
                                 panel = option
@@ -689,6 +767,7 @@ fun HomeScreen(modifier: Modifier = Modifier, logout: () -> Unit = {}) {
                             onClick = {
                                 menuExpanded = false
                                 selectedTab = 0
+                                inboxFilter = "All"
                                 archived = !archived
                                 searchQuery = ""
                             })
@@ -702,77 +781,47 @@ fun HomeScreen(modifier: Modifier = Modifier, logout: () -> Unit = {}) {
                 )
             )
         },
+        floatingActionButton = {
+            if (selectedTab == 0 && !isSearchOpen && !short) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    androidx.compose.material3.SmallFloatingActionButton(shape = CircleShape,
+                        onClick = { showAiPanel = !showAiPanel },
+                        containerColor = MaterialTheme.colorScheme.primaryContainer, contentColor = ChatBlue
+                    ) { Icon(if (showAiPanel) Icons.Default.Close else Icons.Default.AutoAwesome, "Chat tools") }
+                    androidx.compose.material3.FloatingActionButton(onClick = connectNow, shape = CircleShape,
+                        containerColor = ChatBlue, contentColor = Color.White) {
+                        Icon(Icons.Default.Add, "New chat")
+                    }
+                }
+            }
+        },
         bottomBar = {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(Color.White)
             ) {
-                if (selectedTab == 0) {
-                    if (showAiPanel) {
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.primaryContainer
-                        )
-                    ) {
-                        Column(modifier = Modifier.padding(14.dp)) {
-                            Icon(
-                                imageVector = Icons.Default.AutoAwesome,
-                                contentDescription = "Gemini",
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.size(28.dp)
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = "Choose an action to get started.",
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(onClick = {
-                                    showAiPanel = false
-                                    aiPage = "Summarize"
-                                }) {
-                                    Text("Summarize")
-                                }
-                                Button(onClick = {
-                                    showAiPanel = false
-                                    aiPage = "Suggest reply"
-                                }) {
-                                    Text("Suggest reply")
-                                }
-                            }
+                if (selectedTab == 0 && showAiPanel && !isSearchOpen) {
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("Summarize", "Suggest reply").forEach { action ->
+                            androidx.compose.material3.FilledTonalButton(onClick = {
+                                showAiPanel = false
+                                aiPage = action
+                            }) { Text(action) }
                         }
                     }
                 }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(ChatBlueDark)
-                        .padding(horizontal = 12.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.End
-                ) {
-                    IconButton(onClick = { showAiPanel = !showAiPanel }) {
-                        Icon(
-                            imageVector = Icons.Default.AutoAwesome,
-                            contentDescription = "Gemini",
-                            tint = Color.White,
-                            modifier = Modifier.size(28.dp)
-                        )
-                    }
-                }
-                }
-
-                NavigationBar(
+                if (!isSearchOpen && !short) NavigationBar(
                     containerColor = Color.White,
                     tonalElevation = 8.dp
                 ) {
                 tabs.forEachIndexed { index, title ->
                     NavigationBarItem(
+                        colors = androidx.compose.material3.NavigationBarItemDefaults.colors(
+                            indicatorColor = ChatBlue, selectedIconColor = Color.White, selectedTextColor = ChatBlue,
+                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant),
                         selected = selectedTab == index,
                         onClick = {
                             archived = false
@@ -789,9 +838,18 @@ fun HomeScreen(modifier: Modifier = Modifier, logout: () -> Unit = {}) {
                                 contentDescription = title
                             )
                         },
-                        label = { Text(title) }
+                        label = if (compact) null else { { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
+                        alwaysShowLabel = !compact
                     )
                 }
+                } else if (!isSearchOpen) {
+                    Row(Modifier.fillMaxWidth().navigationBarsPadding(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                        tabIcons.forEachIndexed { index, icon ->
+                            IconButton(onClick = { selectedTab = index; showAiPanel = false; archived = false }) {
+                                Icon(icon, tabs[index], tint = if (selectedTab == index) ChatBlue else MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -799,31 +857,33 @@ fun HomeScreen(modifier: Modifier = Modifier, logout: () -> Unit = {}) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            ChatBlueDark,
-                            Color(0xFF124B8D),
-                            ChatBlueDark
-                        )
-                    )
-                )
-                .padding(innerPadding)
+                .then(if (selectedTab == 0) Modifier.background(Color.White) else Modifier.midnight())
+                .padding(innerPadding).consumeWindowInsets(innerPadding).imePadding()
         ) {
             when (selectedTab) {
                 0 -> {
-                    Text(
-                        text = if (searchQuery.isBlank()) {
-                            if (archived) "Archived chats" else "Recent conversations"
-                        } else {
-                            "Search results"
-                        },
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
+                    if (!isSearchOpen) {
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 14.dp, vertical = if (short) 0.dp else 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf("All", "Pinned", "Drafts", "Archived").forEach { label ->
+                                val selected = if (archived) label == "Archived" else inboxFilter == label
+                                androidx.compose.material3.FilterChip(
+                                    selected = selected, shape = CircleShape, border = null,
+                                    colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
+                                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                        selectedContainerColor = ChatBlue, selectedLabelColor = Color.White),
+                                    onClick = {
+                                        archived = label == "Archived"
+                                        inboxFilter = if (archived) "All" else label
+                                    }, label = { Text(label, maxLines = 1) })
+                            }
+                        }
+                    }
                     ChatList(
+                        onConnect = connectNow,
+                        filter = inboxFilter,
+                        preview = store::latestLine,
                         chats = store.chats.filter { prefs.active("archive:" + it.id) == archived }
                             .sortedByDescending { prefs.active("pin:" + it.id) }
                             .map { chat ->
@@ -836,15 +896,8 @@ fun HomeScreen(modifier: Modifier = Modifier, logout: () -> Unit = {}) {
                     )
                 }
                 1 -> UpdatesScreen(store, prefs)
-                2 -> ContactsScreen(prefs, store.busy, searchQuery) { name, phone ->
-                    store.connect(name, phone) {
-                        prefs["name:" + it.id] = name
-                        prefs["phone:" + it.id] = android.telephony.PhoneNumberUtils.formatNumberToE164(phone, "IN").orEmpty()
-                        openChat = it
-                    }
-                }
-                3 -> CallsScreen()
-                4 -> GamesScreen()
+                2 -> CallsScreen(store, prefs)
+                3 -> GamesScreen()
             }
         }
     }
@@ -874,7 +927,7 @@ private fun AiAssistantScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
                             imageVector = Icons.Default.AutoAwesome,
-                            contentDescription = "Gemini",
+                            contentDescription = "Chat tools",
                             tint = MaterialTheme.colorScheme.primary
                         )
                         Spacer(modifier = Modifier.width(8.dp))
@@ -903,18 +956,14 @@ private fun AiAssistantScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(ChatBlueDark, Color(0xFF124B8D))
-                    )
-                )
+                .midnight()
                 .padding(innerPadding)
                 .padding(20.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Icon(
                 imageVector = Icons.Default.AutoAwesome,
-                contentDescription = "Gemini",
+                contentDescription = "Chat tools",
                 tint = Color.White,
                 modifier = Modifier.size(64.dp)
             )
@@ -931,7 +980,7 @@ private fun AiAssistantScreen(
 
                     Text("Local highlights and template replies · no AI model connected")
                     if (chosen == null) {
-                        if (store.chats.isEmpty()) Text("Start a conversation in Connect first.")
+                        if (store.chats.isEmpty()) Text("Tap + in Chats to start a conversation.")
                         Column(Modifier.verticalScroll(rememberScrollState())) {
                             store.chats.forEach { chat ->
                                 TextButton(onClick = { chosen = chat }) { Text(chat.name) }
@@ -959,7 +1008,7 @@ private fun AiAssistantScreen(
 }
 
 @Composable
-private fun ContactsScreen(prefs: ChatPreferences, busy: Boolean, query: String, connect: (String, String) -> Unit) {
+private fun ContactsScreen(prefs: ChatPreferences, busy: Boolean, query: String, birthdays: Boolean, connect: (String, String) -> Unit) {
     val context = LocalContext.current
     val activity = context as? ComponentActivity
     fun allowed() = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) ==
@@ -1110,13 +1159,11 @@ private fun ContactsScreen(prefs: ChatPreferences, busy: Boolean, query: String,
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             item {
-                Text(
-                    text = if (busy) "Connecting…" else "${filtered.size} numbers · Tap to check registration",
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
+                SectionIntro("${visible.size} contacts", when {
+                    birthdays -> "Tap a name to add a yearly calendar reminder."
+                    busy -> "Opening chat…"
+                    else -> "Both people need to sign in to ChatBox with their phone numbers."
+                })
             }
 
             item {
@@ -1131,7 +1178,8 @@ private fun ContactsScreen(prefs: ChatPreferences, busy: Boolean, query: String,
             if (visible.isEmpty()) item { Text("Tap a star in All to add a favourite.", color = Color.White) }
             items(visible, key = { it.key }) { contact ->
                 Card(modifier = Modifier.fillMaxWidth().clickable(enabled = !busy) {
-                    connect(contact.name, contact.phone)
+                    if (birthdays) chooseBirthday(context, contact.name)
+                    else connect(contact.name, contact.key.takeIf { it.startsWith("+") } ?: contact.phone)
                 }) {
                     Row(
                         modifier = Modifier.padding(16.dp),
@@ -1152,14 +1200,13 @@ private fun ContactsScreen(prefs: ChatPreferences, busy: Boolean, query: String,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
-                            Birthday(contact.name)
                         }
                         val selected = favourite(contact)
                         IconButton(onClick = {
                             prefs["favourite:" + contact.key] = if (selected) "no" else "yes"
                         }) {
-                            Text(if (selected) "★" else "☆", style = MaterialTheme.typography.headlineMedium,
-                                color = MaterialTheme.colorScheme.primary)
+                            Icon(if (selected) Icons.Default.Star else Icons.Default.StarBorder,
+                                if (selected) "Remove favourite" else "Add favourite", tint = ChatBlue)
                         }
                     }
                 }
@@ -1234,8 +1281,11 @@ private fun GameChoiceCard(
     description: String,
     onPlay: () -> Unit
 ) {
-    Card(modifier = Modifier.fillMaxWidth()) {
+    Card(modifier = Modifier.fillMaxWidth().clickable(onClick = onPlay)) {
         Column(modifier = Modifier.padding(20.dp)) {
+            Text(if (title.startsWith("Tic")) "✕  ○  ✕" else "✊   ✋   ✌",
+                style = MaterialTheme.typography.headlineSmall, color = ChatBlue)
+            Spacer(Modifier.height(10.dp))
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
@@ -1442,132 +1492,6 @@ private fun RockPaperScissorsScreen(onBack: () -> Unit) {
     }
 }
 
-@Composable
-private fun CallsScreen() {
-    val calls = listOf(
-        CallPreview("Aarav", "Incoming", "Today, 10:42 AM"),
-        CallPreview("Priya", "Outgoing", "Yesterday, 6:18 PM"),
-        CallPreview("Study Group", "Missed", "Monday, 8:30 PM")
-    )
-
-    Column(modifier = Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Recent calls",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-                Text(
-                    text = "Stay connected with your friends",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.75f)
-                )
-            }
-
-            Button(onClick = { }) {
-                Icon(
-                    imageVector = Icons.Default.Phone,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("New call")
-            }
-        }
-
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            items(calls) { call ->
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier.padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(50.dp)
-                                .clip(RoundedCornerShape(50))
-                                .background(MaterialTheme.colorScheme.primaryContainer),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = call.name.take(1),
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.width(14.dp))
-
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = call.name,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = call.direction + "  •  " + call.time,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (call.direction == "Missed") {
-                                    MaterialTheme.colorScheme.error
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                }
-                            )
-                        }
-
-                        Icon(
-                            imageVector = Icons.Default.Phone,
-                            contentDescription = "Call " + call.name,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun EmptyTabMessage(title: String, message: String) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(text = message, textAlign = TextAlign.Center)
-    }
-}
-
-
-
-
-
-private data class CallPreview(
-    val name: String,
-    val direction: String,
-    val time: String
-)
 
 @Preview(showBackground = true)
 @Composable

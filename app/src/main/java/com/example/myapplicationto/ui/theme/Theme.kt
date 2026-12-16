@@ -1,5 +1,8 @@
 package com.example.myapplicationto.ui.theme
 
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Shapes
+import androidx.compose.ui.unit.dp
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -20,7 +23,11 @@ private val DarkBlueColorScheme = lightColorScheme(
     onSurface = ChatText,
     surfaceVariant = ChatBlueSurface,
     onSurfaceVariant = ChatMutedText,
-    outline = ChatBlue
+    surfaceContainerHighest = Color.White,
+    surfaceContainer = ChatBlueSurface,
+    surfaceContainerLow = Color.White,
+    outlineVariant = Color(0xFFD7E2F0),
+    outline = Color(0xFF7487A2)
 )
 
 @Composable
@@ -30,6 +37,13 @@ fun MyApplicationToTheme(
     MaterialTheme(
         colorScheme = DarkBlueColorScheme,
         typography = Typography,
+        shapes = Shapes(
+            extraSmall = RoundedCornerShape(12.dp),
+            small = RoundedCornerShape(14.dp),
+            medium = RoundedCornerShape(20.dp),
+            large = RoundedCornerShape(24.dp),
+            extraLarge = RoundedCornerShape(30.dp)
+        ),
         content = content
     )
 }
