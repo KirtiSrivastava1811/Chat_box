@@ -588,7 +588,7 @@ fun HomeScreen(modifier: Modifier = Modifier, logout: () -> Unit = {}) {
     var retry by remember { mutableStateOf(0) }
     LaunchedEffect(store, retry) { store.register() }
     DisposableEffect(store, retry, panel, openChat, selectedTab, aiPage) {
-        val subscription = if (panel == null && openChat == null && selectedTab == 0 && aiPage == null) store.watchChats() else null
+        val subscription = if (panel == null && openChat == null && selectedTab == 0 && aiPage == null) store.watchChats { MessageAlerts.check(app, store, it) } else null
         onDispose { subscription?.cancel() }
     }
     if (panel == "New chat" || panel == "Birthdays") {
@@ -655,10 +655,15 @@ fun HomeScreen(modifier: Modifier = Modifier, logout: () -> Unit = {}) {
         )
     }
     panel?.let {
-        AccountPanel(it, user, prefs, { panel = null }, logout)
+        AccountPanel(it, user, prefs, { panel = null }) { MessageAlerts.disable(app, user.uid); logout() }
         return
     }
     androidx.activity.compose.BackHandler(enabled = archived && openChat == null && aiPage == null) { archived = false }
+    DisposableEffect(openChat?.id, user.uid) {
+        val room = openChat?.id
+        if (room != null) MessageAlerts.read(app, user.uid, room)
+        onDispose { if (room != null) MessageAlerts.read(app, user.uid, room) }
+    }
     if (openChat != null) {
         ChatScreen(
             store = store, prefs = prefs,
