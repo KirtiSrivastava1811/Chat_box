@@ -1,0 +1,87 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Private phone profiles. Directory supports exact-number discovery only.
+    // Chats bind two sorted UIDs to verified numbers. Only the sender can change message text.
+    function signed() {
+      return request.auth != null && request.auth.token.phone_number is string;
+    }
+    function owner(uid) { return signed() && request.auth.uid == uid; }
+    function member(data) { return signed() && request.auth.uid in data.members; }
+    function validProfile(d) {
+      return d.keys().hasOnly(['phone','lastActive']) &&
+        d.phone == request.auth.token.phone_number && d.lastActive == request.time;
+    }
+    match /users/{uid} {
+      allow get: if owner(uid);
+      allow create, update: if owner(uid) && validProfile(request.resource.data);
+    }
+    match /directory/{phone} {
+      allow get: if signed() && phone.matches('[+][1-9][0-9]{6,14}');
+      allow create, update: if signed() && phone == request.auth.token.phone_number &&
+        request.resource.data.keys().hasOnly(['uid']) && owner(request.resource.data.uid);
+    }
+    function registered(uid, phone) {
+      return uid is string && uid.matches('[A-Za-z0-9]{1,128}') &&
+        phone is string && phone.matches('[+][1-9][0-9]{6,14}') &&
+        get(/databases/$(database)/documents/directory/$(phone)).data.uid == uid;
+    }
+    function validChat(d, id) {
+      return d.keys().hasOnly(['members','phones','updatedAt']) &&
+        d.members is list && d.members.size() == 2 &&
+        d.phones is list && d.phones.size() == 2 &&
+        d.members[0] < d.members[1] && id == d.members[0] + '_' + d.members[1] &&
+        registered(d.members[0], d.phones[0]) && registered(d.members[1], d.phones[1]) &&
+        d.updatedAt == request.time;
+    }
+    match /chats/{id} {
+      allow read: if member(resource.data);
+      allow create: if member(request.resource.data) && validChat(request.resource.data,id);
+      allow update: if member(resource.data) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['updatedAt']) &&
+        validChat(request.resource.data,id);
+      match /status/{uid} {
+        function inRoom() {
+          return signed() && member(get(/databases/$(database)/documents/chats/$(id)).data);
+        }
+        allow get: if inRoom() && resource.data.createdAt + duration.value(24, 'h') > request.time;
+        allow create, update: if inRoom() && owner(uid) &&
+          request.resource.data.keys().hasOnly(['text','createdAt']) &&
+          request.resource.data.createdAt == request.time &&
+          request.resource.data.text is string && request.resource.data.text.size() > 0 &&
+          request.resource.data.text.size() <= 500;
+        allow delete: if inRoom() && owner(uid);
+      }
+      match /messages/{mid} {
+        function participant() {
+          return signed() && member(get(/databases/$(database)/documents/chats/$(id)).data);
+        }
+        function validMessage(d) {
+          return (d.keys().hasOnly(['sender','text','createdAt']) ||
+            (d.keys().hasOnly(['sender','text','createdAt','media','kind']) &&
+            d.kind in ['photo','voice','document'] && d.media is bytes &&
+            d.media.size() > 0 && d.media.size() <= 153600)) &&
+            owner(d.sender) && d.text is string && d.text.size() > 0 &&
+            d.text.size() <= 4000 && d.createdAt == request.time;
+        }
+        allow read: if participant();
+        allow create: if participant() && validMessage(request.resource.data);
+        function edit(d) {
+          return owner(resource.data.sender) &&
+            d.diff(resource.data).affectedKeys().hasOnly(['text','editedAt']) &&
+            d.text is string && d.text.size() > 0 && d.text.size() <= 4000 &&
+            d.editedAt == request.time;
+        }
+        function reaction(d) {
+          let changes = d.get('reactions', {});
+          return d.diff(resource.data).affectedKeys().hasOnly(['reactions']) &&
+            changes is map && changes.size() <= 2 &&
+            changes.diff(resource.data.get('reactions', {})).affectedKeys().hasOnly([request.auth.uid]) &&
+            (!(request.auth.uid in changes) || changes[request.auth.uid] in ['👍','❤️','😂','🎉']);
+        }
+        allow update: if participant() && (edit(request.resource.data) || reaction(request.resource.data));
+        allow delete: if participant() && owner(resource.data.sender);
+      }
+    }
+  }
+}

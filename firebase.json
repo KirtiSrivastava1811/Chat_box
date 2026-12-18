@@ -1,0 +1,8 @@
+{
+  "firestore": {
+    "database": "chatbox",
+    "location": "asia-south1",
+    "edition": "enterprise",
+    "rules": "firestore.rules"
+  }
+}
